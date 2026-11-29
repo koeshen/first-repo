@@ -1,3 +1,5 @@
+"""Rebuild report figures from saved experiment results and the source CSV."""
+
 import json
 from pathlib import Path
 
@@ -14,6 +16,7 @@ DATA_PATH = ROOT / "data" / "raw" / "Variant III.csv"
 
 
 def load_report(filename: str) -> dict:
+    """Read a saved experiment report, with an actionable missing-file error."""
     path = REPORT_DIR / filename
     if not path.exists():
         raise FileNotFoundError(
@@ -23,12 +26,14 @@ def load_report(filename: str) -> dict:
 
 
 def save_figure(figure, filename: str) -> None:
+    """Apply consistent layout, save a high-resolution image, and close it."""
     figure.tight_layout()
     figure.savefig(FIGURE_DIR / filename, dpi=180, bbox_inches="tight")
     plt.close(figure)
 
 
 def plot_monthly_fraud_rate() -> None:
+    """Show how the share of fraud-labeled applications varies by month."""
     if not DATA_PATH.exists():
         raise FileNotFoundError(f"Dataset not found: {DATA_PATH}")
     frame = pd.read_csv(DATA_PATH, usecols=["month", "fraud_bool"])
@@ -67,6 +72,7 @@ def plot_monthly_fraud_rate() -> None:
 
 
 def plot_initial_models() -> None:
+    """Compare initial models by fraud caught in the top five percent."""
     report = load_report("comparison.json")
     model_names = [
         ("logistic_regression", "Logistic regression"),
@@ -102,6 +108,7 @@ def plot_initial_models() -> None:
 
 
 def plot_gradient_boosting_tuning() -> None:
+    """Plot recall and PR-AUC together to compare boosting candidates."""
     report = load_report("gradient_boosting_tuning.json")
     candidates = report["candidates"]
     figure, axis = plt.subplots(figsize=(9, 6))
@@ -134,6 +141,7 @@ def plot_gradient_boosting_tuning() -> None:
 
 
 def plot_blend_weights() -> None:
+    """Show how the logistic share relates to recall and ranking quality."""
     report = load_report("logistic_gradient_blend_tuning.json")
     candidates = report["candidates"]
     weight_candidates = {
@@ -178,6 +186,7 @@ def plot_blend_weights() -> None:
 
 
 def plot_logistic_c_sweep() -> None:
+    """Compare regularization strengths on the fixed 15/85 blend."""
     report = load_report("logistic_blend_c_tuning.json")
     ordered = sorted(
         report["candidates"].values(),
@@ -215,6 +224,7 @@ def plot_logistic_c_sweep() -> None:
 
 
 def plot_boosting_parameter_sweeps() -> None:
+    """Plot the one-at-a-time boosting experiments against their reference."""
     parameter_report = load_report("blend_boosting_tuning.json")
     iteration_report = load_report("blend_max_iter_tuning.json")
     candidates = dict(parameter_report["candidates"])
@@ -273,6 +283,7 @@ def plot_boosting_parameter_sweeps() -> None:
 
 
 def plot_full_data_comparison() -> None:
+    """Show fold-by-fold performance for boosting and the fixed blend."""
     report = load_report("full_data_blend_vs_gradient_boosting.json")
     folds = report["folds"]
     months = [fold["validation_month"] for fold in folds]
@@ -312,6 +323,7 @@ BLEND_NAME = "logistic_C_0.1_blend_15_85"
 
 
 def main() -> None:
+    """Generate all report figures from the expected saved inputs."""
     FIGURE_DIR.mkdir(parents=True, exist_ok=True)
     plot_monthly_fraud_rate()
     plot_initial_models()

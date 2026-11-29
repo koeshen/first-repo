@@ -1,3 +1,5 @@
+"""Compare gradient-boosting settings with forward-in-time validation."""
+
 import argparse
 import json
 from pathlib import Path
@@ -79,6 +81,10 @@ PARAMETER_CONFIGS = {
 
 
 def rolling_validation_months(frame: pd.DataFrame) -> list:
+    """Choose later months for validation and reserve the latest month.
+
+    Starting after three months gives each fold a growing history to train on.
+    """
     months = sorted(frame[TEMPORAL_COLUMN].dropna().unique())
     if len(months) < 5:
         raise ValueError("At least five distinct months are required")
@@ -89,6 +95,7 @@ def build_candidate_pipeline(
     features: pd.DataFrame,
     parameters: dict,
 ) -> Pipeline:
+    """Build candidates with shared preprocessing and training behavior."""
     classifier = HistGradientBoostingClassifier(
         **parameters,
         class_weight="balanced",
@@ -111,6 +118,7 @@ def build_candidate_pipeline(
 
 
 def compare_candidates(frame: pd.DataFrame) -> dict:
+    """Fit every parameter candidate on prior months and score the next month."""
     validation_months = rolling_validation_months(frame)
     feature_columns = [
         column
@@ -122,6 +130,7 @@ def compare_candidates(frame: pd.DataFrame) -> dict:
     for candidate_name, parameters in PARAMETER_CONFIGS.items():
         fold_results = []
         for validation_month in validation_months:
+            # Each fold only sees earlier months, mimicking future deployment.
             train = frame[frame[TEMPORAL_COLUMN] < validation_month]
             validation = frame[frame[TEMPORAL_COLUMN] == validation_month]
             X_train = train[feature_columns]
@@ -179,6 +188,7 @@ def compare_candidates(frame: pd.DataFrame) -> dict:
 
 
 def parse_args() -> argparse.Namespace:
+    """Define data and sample-size options for the tuning command."""
     parser = argparse.ArgumentParser(
         description="Compare gradient-boosting configurations with rolling validation"
     )
@@ -197,6 +207,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
+    """Run the rolling comparison and save both summary and fold-level results."""
     args = parse_args()
     if args.sample <= 0:
         raise ValueError("--sample must be a positive integer")

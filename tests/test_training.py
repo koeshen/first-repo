@@ -1,3 +1,5 @@
+"""Verify data handling, model pipelines, metrics, and tuning workflows."""
+
 import joblib
 import pandas as pd
 import pytest
@@ -34,6 +36,7 @@ from src.compare_blend_to_boosting import compare_models
 
 @pytest.fixture
 def fraud_frame():
+    """Provide a tiny three-month dataset with numeric and categorical inputs."""
     return pd.DataFrame(
         {
             "fraud_bool": [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1],
@@ -53,6 +56,7 @@ def fraud_frame():
 
 
 def test_load_data_requires_target(tmp_path):
+    """Reject input data that does not contain the fraud label."""
     path = tmp_path / "missing.csv"
     pd.DataFrame({"month": [0, 1]}).to_csv(path, index=False)
     with pytest.raises(ValueError, match="fraud_bool"):
@@ -60,6 +64,7 @@ def test_load_data_requires_target(tmp_path):
 
 
 def test_chronological_split_is_not_random(fraud_frame):
+    """Keep entire months together and leave time metadata out of features."""
     X_train, y_train, X_validation, y_validation, X_test, y_test, train_months, validation_month, test_month = chronological_split(fraud_frame)
     assert train_months == [0]
     assert validation_month == 1
@@ -74,6 +79,7 @@ def test_chronological_split_is_not_random(fraud_frame):
 
 
 def test_pipeline_and_evaluation(fraud_frame):
+    """Check that the default pipeline trains and returns the metric contract."""
     X_train, y_train, _, _, X_test, y_test, _, _, _ = chronological_split(fraud_frame)
     model = build_pipeline(X_train)
     model.fit(X_train, y_train)
@@ -95,6 +101,7 @@ def test_pipeline_and_evaluation(fraud_frame):
 
 @pytest.mark.parametrize("model_name", ["logistic_regression", "gradient_boosting"])
 def test_model_pipelines_fit_and_predict(fraud_frame, model_name):
+    """Ensure each supported sklearn pipeline returns valid probabilities."""
     X_train, y_train, _, _, X_test, _, _, _, _ = chronological_split(fraud_frame)
     model = build_pipeline(X_train, model_name)
     model.fit(X_train, y_train)
@@ -108,6 +115,7 @@ def test_catboost_model_fits_and_reloads_with_native_categorical_features(
     fraud_frame,
     tmp_path,
 ):
+    """Preserve native category handling and predictions after serialization."""
     X_train, y_train, _, _, X_test, _, _, _, _ = chronological_split(fraud_frame)
     X_train = X_train.copy()
     X_test = X_test.copy()
@@ -128,6 +136,7 @@ def test_catboost_model_fits_and_reloads_with_native_categorical_features(
 
 
 def test_isolation_forest_trains_only_on_legitimate_rows(fraud_frame):
+    """Check anomaly scores can be generated after fitting legitimate rows only."""
     X_train, y_train, _, _, X_test, _, _, _, _ = chronological_split(fraud_frame)
     model = build_isolation_forest_pipeline(X_train)
     model.set_params(classifier__n_estimators=20)
@@ -140,6 +149,7 @@ def test_isolation_forest_trains_only_on_legitimate_rows(fraud_frame):
 
 
 def test_blend_scores_averages_and_checks_shapes():
+    """Average equal-weight scores and reject arrays with incompatible shapes."""
     first = pd.Series([0.2, 0.8]).to_numpy()
     second = pd.Series([0.6, 0.4]).to_numpy()
     assert blend_scores(first, second).tolist() == pytest.approx([0.4, 0.6])
@@ -149,6 +159,7 @@ def test_blend_scores_averages_and_checks_shapes():
 
 
 def test_weighted_and_rank_average_blends():
+    """Check weighted blends, percentile-rank averaging, and invalid weights."""
     logistic_scores = pd.Series([0.1, 0.9, 0.4]).to_numpy()
     gradient_boosting_scores = pd.Series([0.4, 0.9, 0.3]).to_numpy()
 
@@ -189,6 +200,7 @@ def test_weighted_and_rank_average_blends():
 
 
 def test_blend_comparison_uses_forward_month_folds_and_excludes_last_month():
+    """Keep all tuning workflows on forward folds and exclude the latest month."""
     rows = []
     for month in range(8):
         for row in range(24):
@@ -277,6 +289,7 @@ def test_blend_comparison_uses_forward_month_folds_and_excludes_last_month():
 
 
 def test_evaluate_scores_uses_the_selected_threshold_for_accuracy():
+    """Ensure threshold-based predictions, alerts, and accuracy agree."""
     scores = pd.Series([0.8, 0.4, 0.7, 0.1]).to_numpy()
     labels = pd.Series([1, 0, 0, 1])
     metrics = evaluate_scores(scores, labels, threshold=0.5)
@@ -286,6 +299,7 @@ def test_evaluate_scores_uses_the_selected_threshold_for_accuracy():
 
 
 def test_evaluate_at_capacity_selects_exact_top_fraction():
+    """Select exactly the highest-scoring rows allowed by review capacity."""
     scores = pd.Series([0.1, 0.9, 0.3, 0.8, 0.2, 0.7, 0.4, 0.6, 0.5, 0.0]).to_numpy()
     labels = pd.Series([0, 1, 0, 1, 0, 1, 0, 0, 1, 0])
     metrics = evaluate_at_capacity(scores, labels, 0.2)
@@ -297,6 +311,7 @@ def test_evaluate_at_capacity_selects_exact_top_fraction():
 
 
 def test_threshold_matches_review_capacity():
+    """Use a validation-score cutoff that yields the requested alert count."""
     scores = pd.Series([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]).to_numpy()
     threshold = threshold_for_capacity(scores, 0.2)
     assert threshold == 0.9
@@ -304,5 +319,6 @@ def test_threshold_matches_review_capacity():
 
 
 def test_rolling_validation_folds_exclude_final_month():
+    """Use historical months for validation while reserving the newest month."""
     frame = pd.DataFrame({"month": list(range(8))})
     assert rolling_validation_months(frame) == [3, 4, 5, 6]

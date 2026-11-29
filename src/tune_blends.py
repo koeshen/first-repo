@@ -1,3 +1,5 @@
+"""Compare logistic/boosting score blends using rolling monthly validation."""
+
 import argparse
 import json
 from pathlib import Path
@@ -25,6 +27,7 @@ def _validate_blend_inputs(
     logistic_scores: np.ndarray,
     gradient_boosting_scores: np.ndarray,
 ) -> None:
+    """Reject malformed scores before combining two models' predictions."""
     if logistic_scores.ndim != 1 or gradient_boosting_scores.ndim != 1:
         raise ValueError("Both score arrays must be one-dimensional")
     if logistic_scores.shape != gradient_boosting_scores.shape:
@@ -43,6 +46,7 @@ def weighted_blend_scores(
     gradient_boosting_scores: np.ndarray,
     logistic_weight: float,
 ) -> np.ndarray:
+    """Combine probability-like scores using the requested logistic share."""
     _validate_blend_inputs(logistic_scores, gradient_boosting_scores)
     if not 0 <= logistic_weight <= 1:
         raise ValueError("logistic_weight must be between 0 and 1")
@@ -56,6 +60,10 @@ def rank_average_scores(
     logistic_scores: np.ndarray,
     gradient_boosting_scores: np.ndarray,
 ) -> np.ndarray:
+    """Average within-model percentiles when score scales may not align.
+
+    Average ranks give tied scores their shared middle rank.
+    """
     _validate_blend_inputs(logistic_scores, gradient_boosting_scores)
     logistic_ranks = pd.Series(logistic_scores).rank(
         method="average",
@@ -72,6 +80,7 @@ def _blend_candidates(
     logistic_scores: np.ndarray,
     gradient_boosting_scores: np.ndarray,
 ) -> dict:
+    """Return component models and the fixed blend recipes under comparison."""
     return {
         "logistic_regression": logistic_scores,
         "conservative_gradient_boosting": gradient_boosting_scores,
@@ -118,6 +127,7 @@ def _blend_candidates(
 
 
 def compare_blends(frame: pd.DataFrame) -> dict:
+    """Evaluate each blend on forward folds while fitting only on past months."""
     validation_months = rolling_validation_months(frame)
     feature_columns = [
         column
@@ -127,6 +137,7 @@ def compare_blends(frame: pd.DataFrame) -> dict:
     results = {}
 
     for validation_month in validation_months:
+        # Keep the same rows and fold boundaries for both component models.
         train = frame[frame[TEMPORAL_COLUMN] < validation_month]
         validation = frame[frame[TEMPORAL_COLUMN] == validation_month]
         X_train = train[feature_columns]
@@ -207,6 +218,7 @@ def compare_blends(frame: pd.DataFrame) -> dict:
 
 
 def parse_args() -> argparse.Namespace:
+    """Define the input CSV and reproducible sample size for this sweep."""
     parser = argparse.ArgumentParser(
         description="Compare logistic and gradient-boosting blends with rolling validation"
     )
@@ -225,6 +237,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
+    """Run the blend sweep and save aggregate and per-month metrics."""
     args = parse_args()
     if args.sample <= 0:
         raise ValueError("--sample must be a positive integer")
