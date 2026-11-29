@@ -1,3 +1,9 @@
+"""Build, train, and evaluate the project's baseline fraud models.
+
+Preprocessing and evaluation helpers are shared by the experiment runners so
+model comparisons use consistent feature handling and review-capacity metrics.
+"""
+
 import argparse
 import json
 from pathlib import Path
@@ -30,6 +36,7 @@ REVIEW_CAPACITY_RATE = 0.05
 
 
 def load_data(path: str) -> pd.DataFrame:
+    """Load the CSV and validate the target and time columns."""
     frame = pd.read_csv(path)
     if TARGET not in frame.columns:
         raise ValueError(f"Expected target column '{TARGET}' in {path}")
@@ -41,6 +48,10 @@ def load_data(path: str) -> pd.DataFrame:
 
 
 def chronological_split(frame: pd.DataFrame):
+    """Use earlier months for training, then one validation and one test month.
+
+    The month column controls the split but is excluded from model features.
+    """
     months = sorted(frame[TEMPORAL_COLUMN].dropna().unique())
     if len(months) < 3:
         raise ValueError("At least three distinct months are required")
@@ -73,6 +84,11 @@ def build_pipeline(
     features: pd.DataFrame,
     model_name: str = "logistic_regression",
 ) -> Pipeline:
+    """Create a preprocessing-and-model pipeline for a supported classifier.
+
+    Logistic regression scales numeric features; tree-based boosting does not
+    need that scaling.
+    """
     if model_name not in ("logistic_regression", "gradient_boosting"):
         raise ValueError(f"Unknown model: {model_name}")
 
@@ -111,6 +127,10 @@ def build_preprocessor(
     scale_numeric: bool,
     sparse_threshold: float,
 ) -> ColumnTransformer:
+    """Impute missing values and encode categories using training features.
+
+    Unknown categories at prediction time are ignored by the one-hot encoder.
+    """
     numeric_columns = features.select_dtypes(include=["number"]).columns.tolist()
     categorical_columns = [
         column for column in features.columns if column not in numeric_columns
@@ -135,6 +155,7 @@ def build_preprocessor(
 
 
 def build_isolation_forest_pipeline(features: pd.DataFrame) -> Pipeline:
+    """Build the preprocessing and anomaly detector used as a negative baseline."""
     return Pipeline(
         [
             (
@@ -160,6 +181,7 @@ def build_isolation_forest_pipeline(features: pd.DataFrame) -> Pipeline:
 
 
 def prepare_catboost_features(features: pd.DataFrame) -> pd.DataFrame:
+    """Convert categorical columns to strings and give missing values a label."""
     prepared = features.copy()
     categorical_columns = prepared.select_dtypes(
         include=["object", "category", "string"]
@@ -172,6 +194,7 @@ def prepare_catboost_features(features: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_catboost_model(features: pd.DataFrame) -> CatBoostClassifier:
+    """Create CatBoost with native categorical handling and balanced weights."""
     categorical_columns = features.select_dtypes(
         include=["object", "category", "string"]
     ).columns.tolist()
@@ -192,6 +215,7 @@ def build_catboost_model(features: pd.DataFrame) -> CatBoostClassifier:
 
 
 def blend_scores(first_scores: np.ndarray, second_scores: np.ndarray) -> np.ndarray:
+    """Average two same-shaped score arrays for the baseline 50/50 blend."""
     if first_scores.shape != second_scores.shape:
         raise ValueError("Both score arrays must have the same shape")
     return (first_scores + second_scores) / 2
@@ -202,10 +226,13 @@ def predict_scores(
     model,
     features: pd.DataFrame,
 ) -> np.ndarray:
+    """Return one fraud-oriented score per row for any supported model."""
     if model_name == "catboost":
         return model.predict_proba(prepare_catboost_features(features))[:, 1]
     if model_name == "isolation_forest":
         transformed = model.named_steps["preprocessing"].transform(features)
+        # Isolation Forest gives lower scores to more anomalous rows; flip the
+        # sign so every model's larger score means "rank this for review".
         return -model.named_steps["classifier"].score_samples(transformed)
     return model.predict_proba(features)[:, 1]
 
@@ -216,6 +243,7 @@ def evaluate(
     y_test: pd.Series,
     threshold: float = 0.5,
 ) -> dict:
+    """Score test rows and evaluate them at a caller-selected cutoff."""
     probabilities = model.predict_proba(X_test)[:, 1]
     return evaluate_scores(probabilities, y_test, threshold)
 
@@ -225,6 +253,7 @@ def evaluate_scores(
     y_test: pd.Series,
     threshold: float,
 ) -> dict:
+    """Compute threshold metrics and ranking metrics from fraud scores."""
     predictions = (probabilities >= threshold).astype(int)
 
     return {
@@ -242,6 +271,11 @@ def evaluate_scores(
 
 
 def threshold_for_capacity(scores: np.ndarray, capacity_rate: float) -> float:
+    """Find a validation-score cutoff corresponding to a target review share.
+
+    This cutoff is useful when carrying a threshold to a later period; ties at
+    the cutoff can make the resulting alert count differ slightly from target.
+    """
     if not 0 < capacity_rate <= 1:
         raise ValueError("capacity_rate must be greater than 0 and at most 1")
     if scores.size == 0 or not np.isfinite(scores).all():
@@ -256,6 +290,7 @@ def evaluate_at_capacity(
     y_true: pd.Series,
     capacity_rate: float,
 ) -> dict:
+    """Evaluate the exact highest-scoring fraction of rows as the review queue."""
     if not 0 < capacity_rate <= 1:
         raise ValueError("capacity_rate must be greater than 0 and at most 1")
     if scores.size != len(y_true) or scores.size == 0:
@@ -264,6 +299,8 @@ def evaluate_at_capacity(
         raise ValueError("scores must contain only finite values")
 
     alert_count = max(1, int(np.ceil(scores.size * capacity_rate)))
+    # Select exactly the capacity limit instead of applying a threshold that
+    # could select extra rows when multiple scores are tied.
     selected_rows = np.argsort(-scores, kind="stable")[:alert_count]
     predictions = np.zeros(scores.size, dtype=int)
     predictions[selected_rows] = 1
@@ -287,6 +324,7 @@ def save_outputs(
     scores_by_model: dict,
     y_test: pd.Series,
 ) -> None:
+    """Persist fitted models, metric JSON, and test-set confusion matrices."""
     model_dir = Path("models")
     report_dir = Path("reports")
     model_dir.mkdir(parents=True, exist_ok=True)
@@ -320,6 +358,7 @@ def save_outputs(
 
 
 def parse_args() -> argparse.Namespace:
+    """Define command-line options for the baseline training run."""
     parser = argparse.ArgumentParser(description="Train a fraud classifier")
     parser.add_argument(
         "--data",
@@ -336,6 +375,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
+    """Train each model, select thresholds on validation, and report test results."""
     args = parse_args()
     frame = load_data(args.data)
 
@@ -373,6 +413,8 @@ def main() -> None:
             model.fit(prepare_catboost_features(X_train), y_train)
         elif model_name == "isolation_forest":
             model = build_isolation_forest_pipeline(X_train)
+            # Fit only on legitimate applications so the detector learns
+            # normal behavior rather than the known fraud examples.
             model.fit(X_train.loc[y_train == 0])
         else:
             model = build_pipeline(X_train, model_name)
@@ -386,6 +428,8 @@ def main() -> None:
             validation_scores,
             REVIEW_CAPACITY_RATE,
         )
+        # The validation-selected cutoff is reused on the test month; separate
+        # exact-capacity metrics below compare ranking at a fixed queue size.
         validation_alerts = int((validation_scores >= threshold).sum())
         metrics = evaluate_scores(
             test_scores_by_model[model_name],

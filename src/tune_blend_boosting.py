@@ -1,3 +1,5 @@
+"""Tune gradient-boosting settings while keeping blend choices fixed."""
+
 import argparse
 import json
 from pathlib import Path
@@ -25,6 +27,7 @@ from src.tune_gradient_boosting import (
 
 
 CONSERVATIVE_PARAMETERS = PARAMETER_CONFIGS["conservative"]
+# Each candidate changes one setting relative to the conservative reference.
 BOOSTING_CANDIDATES = {
     "conservative_reference": dict(CONSERVATIVE_PARAMETERS),
     "max_leaf_nodes_15": {
@@ -82,6 +85,7 @@ def compare_boosting_candidates(
     frame: pd.DataFrame,
     candidate_parameters: Optional[Mapping[str, dict]] = None,
 ) -> dict:
+    """Compare the supplied boosting settings on the same past-to-future folds."""
     if candidate_parameters is None:
         candidate_parameters = BOOSTING_CANDIDATES
     if not candidate_parameters:
@@ -96,6 +100,7 @@ def compare_boosting_candidates(
     results = {candidate_name: [] for candidate_name in candidate_parameters}
 
     for validation_month in validation_months:
+        # Refit the fixed logistic component and each booster on the same fold.
         train = frame[frame[TEMPORAL_COLUMN] < validation_month]
         validation = frame[frame[TEMPORAL_COLUMN] == validation_month]
         X_train = train[feature_columns]
@@ -178,6 +183,7 @@ def compare_boosting_candidates(
 
 
 def parse_args() -> argparse.Namespace:
+    """Define options for the full parameter sweep or iterations-only sweep."""
     parser = argparse.ArgumentParser(
         description="Tune conservative boosting parameters in a fixed blend"
     )
@@ -201,6 +207,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
+    """Run the selected sweep and save aggregate plus fold-level metrics."""
     args = parse_args()
     if args.sample <= 0:
         raise ValueError("--sample must be a positive integer")

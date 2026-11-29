@@ -1,3 +1,5 @@
+"""Compare conservative boosting with its fixed 15/85 logistic blend."""
+
 import argparse
 import json
 from pathlib import Path
@@ -31,6 +33,7 @@ def _evaluate_fold(
     scores: np.ndarray,
     labels: pd.Series,
 ) -> dict:
+    """Calculate ranking and fixed-review-capacity metrics for one fold."""
     capacity_metrics = evaluate_at_capacity(
         scores,
         labels,
@@ -46,6 +49,7 @@ def _evaluate_fold(
 
 
 def compare_models(frame: pd.DataFrame) -> dict:
+    """Evaluate both model choices on identical forward-in-time validation folds."""
     validation_months = rolling_validation_months(frame)
     feature_columns = [
         column
@@ -55,6 +59,7 @@ def compare_models(frame: pd.DataFrame) -> dict:
     folds = []
 
     for validation_month in validation_months:
+        # Fit both options only on earlier months to avoid future-data leakage.
         train = frame[frame[TEMPORAL_COLUMN] < validation_month]
         validation = frame[frame[TEMPORAL_COLUMN] == validation_month]
         X_train = train[feature_columns]
@@ -89,6 +94,7 @@ def compare_models(frame: pd.DataFrame) -> dict:
                 "fraud_rows": int(y_validation.sum()),
                 BOOSTING_MODEL_NAME: boosting_metrics,
                 BLEND_MODEL_NAME: blend_metrics,
+                # Positive deltas favor the blend; negative deltas favor boosting.
                 "blend_minus_boosting": {
                     metric: blend_metrics[metric] - boosting_metrics[metric]
                     for metric in (
@@ -137,6 +143,7 @@ def compare_models(frame: pd.DataFrame) -> dict:
 
 
 def parse_args() -> argparse.Namespace:
+    """Define the data path and optional reproducible sample size."""
     parser = argparse.ArgumentParser(
         description="Compare conservative gradient boosting with its logistic blend"
     )
@@ -155,6 +162,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
+    """Run the full-data comparison and save its summary and fold details."""
     args = parse_args()
     frame = load_data(args.data)
     if args.sample is not None:

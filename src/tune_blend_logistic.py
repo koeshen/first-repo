@@ -1,3 +1,5 @@
+"""Tune logistic regularization while holding the blend and booster fixed."""
+
 import argparse
 import json
 from pathlib import Path
@@ -28,6 +30,7 @@ LOGISTIC_BLEND_WEIGHT = 0.15
 
 
 def compare_logistic_c(frame: pd.DataFrame) -> dict:
+    """Compare C values on identical rolling folds with one booster per fold."""
     validation_months = rolling_validation_months(frame)
     feature_columns = [
         column
@@ -40,6 +43,7 @@ def compare_logistic_c(frame: pd.DataFrame) -> dict:
     }
 
     for validation_month in validation_months:
+        # Train on all earlier months and use the next month only for evaluation.
         train = frame[frame[TEMPORAL_COLUMN] < validation_month]
         validation = frame[frame[TEMPORAL_COLUMN] == validation_month]
         X_train = train[feature_columns]
@@ -123,6 +127,7 @@ def compare_logistic_c(frame: pd.DataFrame) -> dict:
 
 
 def parse_args() -> argparse.Namespace:
+    """Define the CSV and sample-size options for the C sweep."""
     parser = argparse.ArgumentParser(
         description="Tune logistic regularization in a fixed logistic/boosting blend"
     )
@@ -141,6 +146,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
+    """Run the regularization sweep and write the results report."""
     args = parse_args()
     if args.sample <= 0:
         raise ValueError("--sample must be a positive integer")
