@@ -1,9 +1,13 @@
 """Verify data handling, model pipelines, metrics, and tuning workflows."""
 
+import sys
+from argparse import Namespace
+
 import joblib
 import pandas as pd
 import pytest
 
+from src import train as training
 from src.train import (
     build_catboost_model,
     build_isolation_forest_pipeline,
@@ -61,6 +65,100 @@ def test_load_data_requires_target(tmp_path):
     pd.DataFrame({"month": [0, 1]}).to_csv(path, index=False)
     with pytest.raises(ValueError, match="fraud_bool"):
         load_data(str(path))
+
+
+def test_parse_args_requires_explicit_model_selection(monkeypatch):
+    """Require the caller to choose at least one model before training."""
+    monkeypatch.setattr(sys, "argv", ["train.py"])
+    with pytest.raises(SystemExit) as error:
+        training.parse_args()
+
+    assert error.value.code == 2
+
+
+def test_parse_args_accepts_one_or_more_models(monkeypatch):
+    """Allow a caller to request one model or a set of models."""
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "train.py",
+            "--models",
+            "logistic_regression",
+            "gradient_boosting",
+        ],
+    )
+
+    assert training.parse_args().models == [
+        "logistic_regression",
+        "gradient_boosting",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("selected_models", "expected_results"),
+    [
+        (["gradient_boosting"], {"gradient_boosting"}),
+        (
+            ["logistic_regression", "gradient_boosting"],
+            {
+                "logistic_regression",
+                "gradient_boosting",
+                "logistic_gradient_blend",
+            },
+        ),
+    ],
+)
+def test_main_trains_only_selected_models(
+    fraud_frame,
+    monkeypatch,
+    selected_models,
+    expected_results,
+):
+    """Train only requested models and blend only when both components exist."""
+    monkeypatch.setattr(
+        training,
+        "parse_args",
+        lambda: Namespace(
+            data="unused.csv",
+            sample=None,
+            models=selected_models,
+        ),
+    )
+    monkeypatch.setattr(training, "load_data", lambda path: fraud_frame)
+    saved_results = {}
+
+    def capture_outputs(models, metrics, scores, labels):
+        saved_results["models"] = set(models)
+        saved_results["metrics"] = set(metrics)
+
+    monkeypatch.setattr(training, "save_outputs", capture_outputs)
+
+    trained_models = []
+
+    class StubModel:
+        def fit(self, features, labels):
+            return self
+
+    def build_selected_pipeline(features, model_name):
+        trained_models.append(model_name)
+        return StubModel()
+
+    monkeypatch.setattr(training, "build_pipeline", build_selected_pipeline)
+    monkeypatch.setattr(
+        training,
+        "predict_scores",
+        lambda model_name, model, features: pd.Series(
+            range(len(features)),
+            dtype=float,
+        ).to_numpy(),
+    )
+
+    training.main()
+
+    assert trained_models == selected_models
+    assert saved_results["models"] == set(selected_models)
+    assert saved_results["metrics"] == expected_results
 
 
 def test_chronological_split_is_not_random(fraud_frame):

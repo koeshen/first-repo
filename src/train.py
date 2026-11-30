@@ -33,6 +33,12 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 TARGET = "fraud_bool"
 TEMPORAL_COLUMN = "month"
 REVIEW_CAPACITY_RATE = 0.05
+MODEL_NAMES = (
+    "logistic_regression",
+    "gradient_boosting",
+    "catboost",
+    "isolation_forest",
+)
 
 
 def load_data(path: str) -> pd.DataFrame:
@@ -347,10 +353,11 @@ def save_outputs(
         plt.savefig(report_dir / matrix_name, dpi=150)
         plt.close()
 
-    (report_dir / "metrics.json").write_text(
-        json.dumps(metrics_by_model["logistic_regression"], indent=2),
-        encoding="utf-8",
-    )
+    if "logistic_regression" in metrics_by_model:
+        (report_dir / "metrics.json").write_text(
+            json.dumps(metrics_by_model["logistic_regression"], indent=2),
+            encoding="utf-8",
+        )
     (report_dir / "comparison.json").write_text(
         json.dumps(metrics_by_model, indent=2),
         encoding="utf-8",
@@ -358,7 +365,7 @@ def save_outputs(
 
 
 def parse_args() -> argparse.Namespace:
-    """Define command-line options for the baseline training run."""
+    """Define input and explicit model-selection options for the training run."""
     parser = argparse.ArgumentParser(description="Train a fraud classifier")
     parser.add_argument(
         "--data",
@@ -371,11 +378,20 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Optional number of rows to sample for a faster experiment",
     )
+    parser.add_argument(
+        "--models",
+        "--model",
+        dest="models",
+        nargs="+",
+        required=True,
+        choices=MODEL_NAMES,
+        help="One or more models to train (required)",
+    )
     return parser.parse_args()
 
 
 def main() -> None:
-    """Train each model, select thresholds on validation, and report test results."""
+    """Train only selected models and report their validation/test results."""
     args = parse_args()
     frame = load_data(args.data)
 
@@ -396,18 +412,10 @@ def main() -> None:
         test_month,
     ) = chronological_split(frame)
     models = {}
-    metrics_by_model = {}
-    models = {}
     validation_scores_by_model = {}
     test_scores_by_model = {}
     metrics_by_model = {}
-    model_names = (
-        "logistic_regression",
-        "gradient_boosting",
-        "catboost",
-        "isolation_forest",
-    )
-    for model_name in model_names:
+    for model_name in args.models:
         if model_name == "catboost":
             model = build_catboost_model(X_train)
             model.fit(prepare_catboost_features(X_train), y_train)
@@ -454,41 +462,45 @@ def main() -> None:
         metrics["test_rows"] = len(X_test)
         metrics_by_model[model_name] = metrics
 
-    blend_name = "logistic_gradient_blend"
-    blend_validation_scores = blend_scores(
-        validation_scores_by_model["logistic_regression"],
-        validation_scores_by_model["gradient_boosting"],
-    )
-    blend_test_scores = blend_scores(
-        test_scores_by_model["logistic_regression"],
-        test_scores_by_model["gradient_boosting"],
-    )
-    blend_threshold = threshold_for_capacity(
-        blend_validation_scores,
-        REVIEW_CAPACITY_RATE,
-    )
-    validation_alerts = int((blend_validation_scores >= blend_threshold).sum())
-    blend_metrics = evaluate_scores(blend_test_scores, y_test, blend_threshold)
-    blend_metrics.update(
-        evaluate_at_capacity(
-            blend_test_scores,
-            y_test,
+    if {
+        "logistic_regression",
+        "gradient_boosting",
+    }.issubset(args.models):
+        blend_name = "logistic_gradient_blend"
+        blend_validation_scores = blend_scores(
+            validation_scores_by_model["logistic_regression"],
+            validation_scores_by_model["gradient_boosting"],
+        )
+        blend_test_scores = blend_scores(
+            test_scores_by_model["logistic_regression"],
+            test_scores_by_model["gradient_boosting"],
+        )
+        blend_threshold = threshold_for_capacity(
+            blend_validation_scores,
             REVIEW_CAPACITY_RATE,
         )
-    )
-    blend_metrics["trial_capacity_rate"] = REVIEW_CAPACITY_RATE
-    blend_metrics["validation_alerts"] = validation_alerts
-    blend_metrics["validation_rows"] = len(X_validation)
-    blend_metrics["validation_review_rate"] = validation_alerts / len(X_validation)
-    blend_metrics["train_months"] = [int(month) for month in train_months]
-    blend_metrics["validation_month"] = int(validation_month)
-    blend_metrics["test_month"] = int(test_month)
-    blend_metrics["train_rows"] = len(X_train)
-    blend_metrics["test_rows"] = len(X_test)
-    blend_metrics["blend_method"] = "Arithmetic mean of positive-class scores"
-    blend_metrics["components"] = ["logistic_regression", "gradient_boosting"]
-    metrics_by_model[blend_name] = blend_metrics
-    test_scores_by_model[blend_name] = blend_test_scores
+        validation_alerts = int((blend_validation_scores >= blend_threshold).sum())
+        blend_metrics = evaluate_scores(blend_test_scores, y_test, blend_threshold)
+        blend_metrics.update(
+            evaluate_at_capacity(
+                blend_test_scores,
+                y_test,
+                REVIEW_CAPACITY_RATE,
+            )
+        )
+        blend_metrics["trial_capacity_rate"] = REVIEW_CAPACITY_RATE
+        blend_metrics["validation_alerts"] = validation_alerts
+        blend_metrics["validation_rows"] = len(X_validation)
+        blend_metrics["validation_review_rate"] = validation_alerts / len(X_validation)
+        blend_metrics["train_months"] = [int(month) for month in train_months]
+        blend_metrics["validation_month"] = int(validation_month)
+        blend_metrics["test_month"] = int(test_month)
+        blend_metrics["train_rows"] = len(X_train)
+        blend_metrics["test_rows"] = len(X_test)
+        blend_metrics["blend_method"] = "Arithmetic mean of positive-class scores"
+        blend_metrics["components"] = ["logistic_regression", "gradient_boosting"]
+        metrics_by_model[blend_name] = blend_metrics
+        test_scores_by_model[blend_name] = blend_test_scores
 
     save_outputs(models, metrics_by_model, test_scores_by_model, y_test)
     print(json.dumps(metrics_by_model, indent=2))

@@ -34,26 +34,33 @@ by Git; Kaggle credentials should never be added to this repository.
 ## Train
 
 ```bash
-python src/train.py --data "data/raw/Variant III.csv"
+python src/train.py \
+  --data "data/raw/Variant III.csv" \
+  --models gradient_boosting
 ```
 
 Useful options:
 
 ```bash
 python src/train.py --help
-python src/train.py --data "data/raw/Variant III.csv" --sample 100000
+python src/train.py --data "data/raw/Variant III.csv" --sample 100000 --models logistic_regression
+python src/train.py --data "data/raw/Variant III.csv" --models logistic_regression gradient_boosting
 ```
+
+Choose one or more models with the required `--models` option:
+`logistic_regression`, `gradient_boosting`, `catboost`, and `isolation_forest`.
+Only the selected models are trained. When both logistic regression and
+gradient boosting are selected, the script also evaluates their 50/50 score
+blend; the blend itself is not a separately trained model.
 
 The training script reserves the final month as a test set and the previous
 month as a validation set, excluding the month column from features. It trains
-logistic regression, a histogram-based gradient-boosted tree, CatBoost, and an
-Isolation Forest on the same chronological split. CatBoost receives
-categorical columns as native categorical features. For each model, it chooses
-a score threshold on the validation month that targets a trial review capacity
-of 5%, then evaluates that threshold on the held-out test month. It also
-evaluates a simple 50/50 arithmetic mean of the logistic-regression and
-gradient-boosting positive-class scores, with its threshold selected on the same
-validation month. The test
+each selected model on the same chronological split. CatBoost receives
+categorical columns as native categorical features. For each selected model, it
+chooses a score threshold on the validation month that targets a trial review
+capacity of 5%, then evaluates that threshold on the held-out test month. When
+both blend components are selected, it also evaluates their arithmetic mean
+with a threshold selected on the same validation month. The test
 review rate at a validation-selected threshold can differ from 5% if score
 distributions shift. Reports also include precision and recall at an exact
 5%-of-test-rows review capacity, giving a same-capacity comparison across
@@ -62,11 +69,12 @@ scores are oriented so more unusual examples receive higher scores. Reports
 include alert count, review rate, precision, recall, F1, ROC-AUC, PR-AUC, and
 confusion matrices.
 
-The side-by-side metrics, including each model's validation-selected threshold,
-are written to `reports/comparison.json`; logistic-regression metrics remain in
-`reports/metrics.json`. Individual models and confusion matrices are written to
-`models/` and `reports/`. The blend is a scoring recipe over the two saved
-component models. Re-run training to replace these artifacts.
+The side-by-side metrics, including each selected model's
+validation-selected threshold, are written to `reports/comparison.json`.
+Logistic-regression metrics are also written to `reports/metrics.json` when
+logistic regression is selected. Individual models and confusion matrices are
+written to `models/` and `reports/`. The blend is a scoring recipe over the two
+saved component models. Artifacts for unselected models are not regenerated.
 
 ## Tune gradient boosting
 
